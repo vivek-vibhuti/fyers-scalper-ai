@@ -1,0 +1,25 @@
+# Secrets / credentials — NEVER commit
+.env
+.fyers_token.json
+**/.fyers_token.json
+data/.fyers_token.json
+
+# Live runtime state (contains account/order data)
+outputs/orders_state.json
+outputs/orders_log.csv
+outputs/permission.json
+outputs/live_signal.json
+outputs/live_status.json
+outputs/live_auto_seen.json
+outputs/*.tmp
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Logs / OS
+*.log
+.DS_Store
+Thumbs.db

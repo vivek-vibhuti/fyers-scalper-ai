@@ -1,0 +1,288 @@
+//@version=5
+// Fyers 5k Scalp Assistant v3 — MERGED (User Indicators + Researched Algo Rules)
+// User side : TEMA 9 + EMA 5/20 + Bollinger(100,2.5) + MACD(12,26,9) + StochRSI(8,8,3,3) + VWAP  -> score -6..+6
+// Algo side : SMA 9/21/50 stack + ICT structure (BOS/CHoCH, FVG, liquidity sweep) + kill-zones + ATR SL/TP -> algo score 0..100
+// AI side   : LightGBM probability from Python algo (ai_model.py) entered manually in inputs (0 = ignore).
+//             Pine Script cannot run LightGBM, so the merged signal uses it as an external filter.
+indicator("Fyers 5k Scalp Assistant", shorttitle="Fyers 5k Scalp", overlay=true, max_lines_count=500, max_labels_count=500)
+
+// ---------------- Inputs: user indicators ----------------
+temaLen      = input.int(9,   "TEMA Length", minval=2)
+emaShortLen  = input.int(5,   "EMA Cross Fast", minval=2)
+emaLongLen   = input.int(20,  "EMA Cross Slow", minval=5)
+bbLen        = input.int(100, "BB Length", minval=5)
+bbMult       = input.float(2.5, "BB Multiplier", minval=0.5, step=0.1)
+macdFast     = input.int(12, "MACD Fast", minval=2)
+macdSlow     = input.int(26, "MACD Slow", minval=5)
+macdSignal   = input.int(9,  "MACD Signal (EMA)", minval=2)
+stochRsiLen  = input.int(8,  "StochRSI RSI Length", minval=2)
+stochLen     = input.int(8,  "StochRSI Length", minval=2)
+stochKSmooth = input.int(3,  "StochRSI K Smooth", minval=1)
+stochDSmooth = input.int(3,  "StochRSI D Smooth", minval=1)
+rsiLen       = input.int(14, "RSI (overbought filter)", minval=2)
+
+// ---------------- Inputs: algo layer ----------------
+swingLen     = input.int(5,  "ICT Swing Length (structure/S-R)", minval=2)
+atrLen       = input.int(14, "ATR Length", minval=2)
+atrSLMult    = input.float(0.9, "SL = ATR x Mult (algo scalper)", minval=0.1, step=0.1)
+rrTarget     = input.float(1.5, "RR Target", minval=0.5, step=0.1)
+useKillZone  = input.bool(true, "Use Kill-Zones (algo timing)")
+kz1Start     = input.int(555, "KillZone1 Start (9:15 = 555)", minval=0, maxval=1439)
+kz1End       = input.int(690, "KillZone1 End (11:30 = 690)", minval=0, maxval=1439)
+kz2Start     = input.int(810, "KillZone2 Start (13:30 = 810)", minval=0, maxval=1439)
+kz2End       = input.int(900, "KillZone2 End (15:00 = 900)", minval=0, maxval=1439)
+aiProbInput  = input.float(0.0, "AI Prob % from Python Algo (0 = ignore, e.g. 64)", minval=0, maxval=100, step=0.1)
+minAIProb    = input.float(60.0, "Min AI Prob % Required", minval=0, maxval=100, step=5)
+majorityNeed = input.int(4, "Majority: indicators needed out of 6 (4=majority, 5=strong, 6=all)", minval=4, maxval=6)
+showVWAP     = input.bool(true, "Show VWAP")
+showPivots   = input.bool(true, "Show Daily Pivots (PP/R1/S1/R2/S2)")
+showSR       = input.bool(true, "Show Auto Support / Resistance + FVG")
+
+// ---------------- User indicators ----------------
+e1   = ta.ema(close, temaLen)
+e2   = ta.ema(e1, temaLen)
+e3   = ta.ema(e2, temaLen)
+tema = 3 * e1 - 3 * e2 + e3
+plot(tema, "TEMA 9", color.new(color.purple, 0), 2)
+
+ema5  = ta.ema(close, emaShortLen)
+ema20 = ta.ema(close, emaLongLen)
+plot(ema5,  "EMA 5",  color.new(color.aqua, 0), 2)
+plot(ema20, "EMA 20", color.new(color.orange, 0), 2)
+
+bbBasis = ta.sma(close, bbLen)
+bbDev   = bbMult * ta.stdev(close, bbLen)
+bbUpper = bbBasis + bbDev
+bbLower = bbBasis - bbDev
+bbPctB  = bbUpper != bbLower ? (close - bbLower) / (bbUpper - bbLower) : 0.5
+plot(bbBasis, "BB Basis (100)", color.new(color.gray, 0), 1)
+plot(bbUpper, "BB Upper", color.new(color.maroon, 0), 1)
+plot(bbLower, "BB Lower", color.new(color.teal, 0), 1)
+
+macdLine       = ta.ema(close, macdFast) - ta.ema(close, macdSlow)
+macdSignalLine = ta.ema(macdLine, macdSignal)
+macdHist       = macdLine - macdSignalLine
+
+rsi8     = ta.rsi(close, stochRsiLen)
+stochRsi = ta.stoch(rsi8, rsi8, rsi8, stochLen)
+stochK   = ta.sma(stochRsi, stochKSmooth)
+stochD   = ta.sma(stochK, stochDSmooth)
+
+vwapVal = ta.vwap(hlc3)
+rsiVal  = ta.rsi(close, rsiLen)
+plot(showVWAP ? vwapVal : na, "VWAP", color.new(color.white, 0), 1)
+
+// ---------------- Algo layer: SMA stack + ATR ----------------
+sma9  = ta.sma(close, 9)
+sma21 = ta.sma(close, 21)
+sma50 = ta.sma(close, 50)
+plot(sma9,  "SMA 9 (algo)",  color.new(color.blue, 0), 1)
+plot(sma21, "SMA 21 (algo)", color.new(color.fuchsia, 0), 1)
+plot(sma50, "SMA 50 (algo)", color.new(color.gray, 0), 1)
+
+atrVal = ta.atr(atrLen)
+
+// ---------------- Algo layer: ICT structure (BOS / CHoCH) ----------------
+var float swingH = na
+var float swingL = na
+var int structTrend = 0
+
+ph = ta.pivothigh(high, swingLen, swingLen)
+pl = ta.pivotlow(low, swingLen, swingLen)
+
+if not na(ph)
+    swingH := ph
+if not na(pl)
+    swingL := pl
+
+bosUp   = not na(swingH) and not na(swingH[1]) and close > swingH and close[1] <= swingH[1]
+bosDn   = not na(swingL) and not na(swingL[1]) and close < swingL and close[1] >= swingL[1]
+chochUp = bosUp and structTrend[1] == -1
+chochDn = bosDn and structTrend[1] == 1
+
+if bosUp
+    structTrend := 1
+if bosDn
+    structTrend := -1
+
+sweepBull = not na(swingL) and low < swingL and close > swingL
+sweepBear = not na(swingH) and high > swingH and close < swingH
+
+// ---------------- Algo layer: FVG boxes ----------------
+bullFVG = low > high[2]
+bearFVG = high < low[2]
+
+
+// ---------------- S/R lines (algo swing) ----------------
+var line[] supLines = array.new<line>()
+var line[] resLines = array.new<line>()
+if showSR and not na(ph)
+    ln = line.new(x1=bar_index - swingLen, y1=ph, x2=bar_index, y2=ph, extend=extend.right, color=color.red, style=line.style_dashed, width=1)
+    array.push(resLines, ln)
+    if array.size(resLines) > 4
+        line.delete(array.shift(resLines))
+if showSR and not na(pl)
+    ln2 = line.new(x1=bar_index - swingLen, y1=pl, x2=bar_index, y2=pl, extend=extend.right, color=color.green, style=line.style_dashed, width=1)
+    array.push(supLines, ln2)
+    if array.size(supLines) > 4
+        line.delete(array.shift(supLines))
+
+// ---------------- Previous day pivots ----------------
+var float dayH = na
+var float dayL = na
+var float dayC = na
+var float pH   = na
+var float pL   = na
+var float pC   = na
+
+bool newDay = na(dayofmonth(time)[1]) or dayofmonth(time) != dayofmonth(time)[1]
+if newDay
+    pH   := dayH
+    pL   := dayL
+    pC   := dayC
+    dayH := high
+    dayL := low
+    dayC := close
+else
+    dayH := na(dayH) ? high : math.max(dayH, high)
+    dayL := na(dayL) ? low  : math.min(dayL, low)
+    dayC := close
+
+pp  = not na(pH) and not na(pL) and not na(pC) ? (pH + pL + pC) / 3 : na
+r1  = not na(pp) and not na(pL) ? 2 * pp - pL : na
+s1  = not na(pp) and not na(pH) ? 2 * pp - pH : na
+r2  = not na(pp) and not na(pH) and not na(pL) ? pp + (pH - pL) : na
+s2  = not na(pp) and not na(pH) and not na(pL) ? pp - (pH - pL) : na
+
+plot(showPivots ? pp : na, "PP", color.new(color.teal, 0), 1, plot.style_linebr)
+plot(showPivots ? r1 : na, "R1", color.new(color.red, 0),   1, plot.style_linebr)
+plot(showPivots ? s1 : na, "S1", color.new(color.green, 0), 1, plot.style_linebr)
+plot(showPivots ? r2 : na, "R2", color.new(color.maroon, 0), 1, plot.style_linebr)
+plot(showPivots ? s2 : na, "S2", color.new(color.lime, 0),   1, plot.style_linebr)
+
+// ---------------- Scores: user vote + algo rule score ----------------
+temaVote  = close > tema ? 1 : -1
+emaVote   = ema5 > ema20 ? 1 : -1
+bbVote    = close > bbBasis ? 1 : -1
+macdVote  = macdLine > macdSignalLine ? 1 : -1
+stochVote = stochK > stochD ? 1 : -1
+vwapVote  = close > vwapVal ? 1 : -1
+userScore = temaVote + emaVote + bbVote + macdVote + stochVote + vwapVote
+
+algoLong = 0
+algoLong += close > sma50 ? 15 : 0
+algoLong += sma9 > sma21 and sma21 > sma50 ? 20 : sma9 > sma21 ? 10 : 0
+algoLong += close > vwapVal ? 15 : 0
+algoLong += structTrend == 1 ? 15 : 0
+algoLong += rsiVal >= 50 and rsiVal <= 70 ? 10 : rsiVal > 40 and rsiVal < 80 ? 5 : 0
+algoLong += ema5 > ema20 ? 10 : 0
+algoLong += macdHist > 0 ? 10 : 0
+algoLong += bullFVG or sweepBull or bosUp or chochUp ? 5 : 0
+
+algoShort = 0
+algoShort += close < sma50 ? 15 : 0
+algoShort += sma9 < sma21 and sma21 < sma50 ? 20 : sma9 < sma21 ? 10 : 0
+algoShort += close < vwapVal ? 15 : 0
+algoShort += structTrend == -1 ? 15 : 0
+algoShort += rsiVal <= 50 and rsiVal >= 30 ? 10 : rsiVal < 60 and rsiVal > 20 ? 5 : 0
+algoShort += ema5 < ema20 ? 10 : 0
+algoShort += macdHist < 0 ? 10 : 0
+algoShort += bearFVG or sweepBear or bosDn or chochDn ? 5 : 0
+
+// Kill-zone (exchange time, minutes since midnight)
+minsNow  = hour(time) * 60 + minute(time)
+inKill   = minsNow >= kz1Start and minsNow <= kz1End or minsNow >= kz2Start and minsNow <= kz2End
+killOK   = not useKillZone or inKill
+aiOK     = aiProbInput <= 0 or aiProbInput >= minAIProb
+
+bullStack = sma9 > sma21 and sma21 > sma50
+bearStack = sma9 < sma21 and sma21 < sma50
+
+allBuyReady  = userScore == 6 and bullStack and close > sma50 and structTrend == 1 and rsiVal >= 50 and rsiVal <= 70 and killOK and aiOK
+allSellReady = userScore == -6 and bearStack and close < sma50 and structTrend == -1 and rsiVal <= 50 and rsiVal >= 30 and killOK and aiOK
+
+bullCount = (userScore + 6) / 2
+bearCount = 6 - bullCount
+
+ceReady  = bullCount >= majorityNeed and algoLong >= 60 and killOK and aiOK and rsiVal < 75
+peReady  = bearCount >= majorityNeed and algoShort >= 60 and killOK and aiOK and rsiVal > 25
+ceSignal = ceReady and not ceReady[1]
+peSignal = peReady and not peReady[1]
+
+plotshape(ceSignal, title="CE Signal (merged)", style=shape.labelup, location=location.belowbar, color=color.green, text="CE", textcolor=color.white, size=size.small)
+plotshape(peSignal, title="PE Signal (merged)", style=shape.labeldown, location=location.abovebar, color=color.red, text="PE", textcolor=color.white, size=size.small)
+
+alertcondition(ceSignal, "CE Buy Signal (merged)", "Merged CE signal on {{ticker}} ({{interval}}): MAJORITY indicators bullish together AND algoLong>=60 AND kill-zone AND AI filter pass. Check premium <=60 for 5k lot before entry.")
+alertcondition(peSignal, "PE Buy Signal (merged)", "Merged PE signal on {{ticker}} ({{interval}}): MAJORITY indicators bearish together AND algoShort>=60 AND kill-zone AND AI filter pass. Check premium <=60 for 5k lot before entry.")
+
+// ---------------- Algo SL/TP lines on signal ----------------
+var line[] tradeLines = array.new<line>()
+
+if ceSignal
+    slC = close - atrSLMult * atrVal
+    tpC = close + (close - slC) * rrTarget
+    array.push(tradeLines, line.new(x1=bar_index, y1=close, x2=bar_index + 30, y2=close, color=color.white, width=1))
+    array.push(tradeLines, line.new(x1=bar_index, y1=slC, x2=bar_index + 30, y2=slC, color=color.red, style=line.style_dashed, width=1))
+    array.push(tradeLines, line.new(x1=bar_index, y1=tpC, x2=bar_index + 30, y2=tpC, color=color.green, style=line.style_dashed, width=1))
+
+if peSignal
+    slP = close + atrSLMult * atrVal
+    tpP = close - (slP - close) * rrTarget
+    array.push(tradeLines, line.new(x1=bar_index, y1=close, x2=bar_index + 30, y2=close, color=color.white, width=1))
+    array.push(tradeLines, line.new(x1=bar_index, y1=slP, x2=bar_index + 30, y2=slP, color=color.red, style=line.style_dashed, width=1))
+    array.push(tradeLines, line.new(x1=bar_index, y1=tpP, x2=bar_index + 30, y2=tpP, color=color.green, style=line.style_dashed, width=1))
+
+if array.size(tradeLines) > 12
+    line.delete(array.shift(tradeLines))
+if array.size(tradeLines) > 12
+    line.delete(array.shift(tradeLines))
+
+// ---------------- Dashboard ----------------
+cellColor(v) => v > 0 ? color.green : color.red
+
+var table dash = table.new(position.top_right, 2, 14, color.new(color.black, 25), border_width=1)
+
+if barstate.islast
+    biasTxt = ceReady ? userScore == 6 ? "ALL BUY - CE" : "MAJORITY BUY - CE" : peReady ? userScore == -6 ? "ALL SELL - PE" : "MAJORITY SELL - PE" : userScore >= 2 ? "CE WATCH" : userScore <= -2 ? "PE WATCH" : "WAIT - No Trade Zone"
+    biasCol = ceReady ? color.green : peReady ? color.red : userScore >= 2 ? color.new(color.green, 40) : userScore <= -2 ? color.new(color.red, 40) : color.gray
+
+    structTxt = structTrend == 1 ? "UP (HH/HL)" : structTrend == -1 ? "DOWN (LH/LL)" : "Range"
+    structTxt += bosUp or chochUp ? " BOS-UP!" : bosDn or chochDn ? " BOS-DOWN!" : sweepBull ? " Sweep!" : sweepBear ? " Sweep!" : ""
+
+    temaTxt  = (close > tema ? "Above " : "Below ") + str.tostring(tema, "#")
+    emaTxt   = ema5 > ema20 ? "5 > 20 Bullish" : "5 < 20 Bearish"
+    bbTxt    = "%B " + str.tostring(bbPctB, "0.00") + (close > bbUpper ? " ABOVE UPPER!" : close < bbLower ? " BELOW LOWER!" : close > bbBasis ? " Above Basis" : " Below Basis")
+    macdTxt  = "Hist " + str.tostring(macdHist, "0.00") + (macdLine > macdSignalLine ? " Bullish" : " Bearish")
+    stochTxt = "K " + str.tostring(stochK, "0") + (stochK > 80 ? " OVERBOUGHT!" : stochK < 20 ? " OVERSOLD!" : stochK > stochD ? " Bullish" : " Bearish")
+    vwapTxt  = (close > vwapVal ? "Above " : "Below ") + str.tostring(vwapVal, "#")
+    killTxt  = inKill ? "IN KILL-ZONE" : "Outside Kill-Zone"
+    aiTxt    = aiProbInput <= 0 ? "AI: not set (Python)" : "AI " + str.tostring(aiProbInput, "0") + "% " + (aiProbInput >= minAIProb ? "PASS" : "BLOCK")
+
+    table.cell(dash, 0, 0, "MERGED BIAS", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 0, biasTxt, text_color=color.white, bgcolor=biasCol, text_size=size.small)
+    table.cell(dash, 0, 1, "User Score", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 1, str.tostring(userScore) + " / 6", text_color=color.white, bgcolor=cellColor(userScore), text_size=size.small)
+    table.cell(dash, 0, 2, "Algo LONG", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 2, str.tostring(algoLong) + " / 100", text_color=color.white, bgcolor=algoLong >= 60 ? color.green : color.gray, text_size=size.small)
+    table.cell(dash, 0, 3, "Algo SHORT", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 3, str.tostring(algoShort) + " / 100", text_color=color.white, bgcolor=algoShort >= 60 ? color.red : color.gray, text_size=size.small)
+    table.cell(dash, 0, 4, "ICT Structure", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 4, structTxt, text_color=color.white, bgcolor=structTrend == 1 ? color.green : structTrend == -1 ? color.red : color.gray, text_size=size.small)
+    table.cell(dash, 0, 5, "TEMA 9", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 5, temaTxt, text_color=color.white, bgcolor=cellColor(temaVote), text_size=size.small)
+    table.cell(dash, 0, 6, "EMA 5/20", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 6, emaTxt, text_color=color.white, bgcolor=cellColor(emaVote), text_size=size.small)
+    table.cell(dash, 0, 7, "BB 100,2.5", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 7, bbTxt, text_color=color.white, bgcolor=cellColor(bbVote), text_size=size.small)
+    table.cell(dash, 1, 8, macdTxt, text_color=color.white, bgcolor=cellColor(macdVote), text_size=size.small)
+    table.cell(dash, 0, 8, "MACD 12,26,9", text_color=color.white, text_size=size.small)
+    table.cell(dash, 0, 9, "StochRSI 8,8,3,3", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 9, stochTxt, text_color=color.white, bgcolor=cellColor(stochVote), text_size=size.small)
+    table.cell(dash, 0, 10, "VWAP", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 10, vwapTxt, text_color=color.white, bgcolor=cellColor(vwapVote), text_size=size.small)
+    table.cell(dash, 0, 11, "Kill-Zone / RSI", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 11, killTxt + " RSI " + str.tostring(rsiVal, "0"), text_color=color.white, bgcolor=inKill ? color.teal : color.gray, text_size=size.small)
+    table.cell(dash, 0, 12, "AI Filter", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 12, aiTxt, text_color=color.white, bgcolor=aiOK ? color.green : color.red, text_size=size.small)
+    table.cell(dash, 0, 13, "PP/R1/S1 ATR", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 13, str.tostring(pp, "#") + "/" + str.tostring(r1, "#") + "/" + str.tostring(s1, "#") + " ATR " + str.tostring(atrVal, "#.#"), text_color=color.white, text_size=size.small)

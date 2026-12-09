@@ -1,0 +1,49 @@
+//@version=5
+// Fyers 5k MINI test — only core plots + majority CE/PE labels (Fyers-compatible subset)
+indicator("Fyers 5k MINI", overlay=true)
+
+// TEMA 9
+e1 = ta.ema(close, 9)
+e2 = ta.ema(e1, 9)
+e3 = ta.ema(e2, 9)
+tema = 3 * e1 - 3 * e2 + e3
+plot(tema, "TEMA9", color.purple, 2)
+
+// EMA 5 / 20
+ema5 = ta.ema(close, 5)
+ema20 = ta.ema(close, 20)
+plot(ema5, "EMA5", color.aqua, 2)
+plot(ema20, "EMA20", color.orange, 2)
+
+// Bollinger 100, 2.5
+basis = ta.sma(close, 100)
+dev = 2.5 * ta.stdev(close, 100)
+plot(basis, "BB Basis", color.gray, 1)
+plot(basis + dev, "BB Upper", color.red, 1)
+plot(basis - dev, "BB Lower", color.teal, 1)
+
+// VWAP
+plot(ta.vwap(hlc3), "VWAP", color.white, 2)
+
+// MACD + StochRSI (votes only)
+macdLine = ta.ema(close, 12) - ta.ema(close, 26)
+macdSig = ta.ema(macdLine, 9)
+rsi8 = ta.rsi(close, 8)
+stoch = ta.stoch(rsi8, rsi8, rsi8, 8)
+stochK = ta.sma(stoch, 3)
+stochD = ta.sma(stochK, 3)
+
+// Majority votes (4+ of 6 = buy, 4+ bearish = sell)
+vTema = close > tema ? 1 : -1
+vEma = ema5 > ema20 ? 1 : -1
+vBb = close > basis ? 1 : -1
+vMacd = macdLine > macdSig ? 1 : -1
+vStoch = stochK > stochD ? 1 : -1
+vVwap = close > ta.vwap(hlc3) ? 1 : -1
+score = vTema + vEma + vBb + vMacd + vStoch + vVwap
+
+ceSig = score >= 2 and score[1] < 2
+peSig = score <= -2 and score[1] > -2
+
+plotshape(ceSig, style=shape.triangleup, location=location.belowbar, color=color.green, size=size.small)
+plotshape(peSig, style=shape.triangledown, location=location.abovebar, color=color.red, size=size.small)

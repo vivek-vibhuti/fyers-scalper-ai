@@ -1,0 +1,81 @@
+# ============================================================
+# Trading scalping setup (Fyers, India) - v1 alert/paper mode
+# Change instruments/timeframes here, no code change needed.
+# ============================================================
+
+strategy:
+  sma_periods: [9, 21, 50]
+  ema_periods: [9, 21]
+  rsi_period: 14
+  atr_period: 14
+  swing_left: 2
+  swing_right: 2
+  signal_threshold: 70          # bull OR bear score needed (0-100)
+  min_score_gap: 15             # winner must beat opposite side by this
+  cooldown_bars: 3              # no repeated signal for this many bars
+  horizon_minutes: 30           # backtest exit window
+  rr_target: 1.5                # target = 1.5 x spot SL points
+  sl_atr_mult: 0.9              # spot SL points = 0.9 x ATR
+  premium_sl_pct: 35            # suggestion only: exit option if premium falls ~35%
+  ai_prob_threshold: 0.55       # meta-model: trade only if P(target before SL) >= this
+  cost_atr_fraction: 0.15       # assumed round-trip cost+slippage as fraction of ATR (EV filter)
+  kill_zones:                   # India intraday ICT windows (HH:MM-HH:MM)
+    - "09:15-11:30"
+    - "13:30-15:30"
+  no_entry_after: "15:15"       # no fresh option-buy signal after this time
+
+# All supported entry timeframes. Bias timeframe is auto-picked higher than entry.
+entry_timeframes_minutes: [1, 5, 15]
+bias_candidates_minutes: [5, 15, 30, 60]
+
+# Verify fyers_symbol against Fyers symbol master for your account.
+# strike_step is a fallback - live ATM comes from the option chain.
+# lot_size is only used for REAL orders - VERIFY the current lot size at
+# https://www.nseindia.com (contract specifications); exchanges revise it.
+instruments:
+  - name: NIFTY
+    fyers_symbol: "NSE:NIFTY50-INDEX"
+    strike_step: 50
+    lot_size: 65  # corrected: user's own fills are 65 qty/lot (was 75)
+  - name: BANKNIFTY
+    fyers_symbol: "NSE:NIFTYBANK-INDEX"
+    strike_step: 100
+    lot_size: 35
+  - name: FINNIFTY
+    fyers_symbol: "NSE:FINNIFTY-INDEX"
+    strike_step: 50
+    lot_size: 65
+  - name: MIDCPNIFTY
+    fyers_symbol: "NSE:MIDCPNIFTY-INDEX"
+    strike_step: 25
+    lot_size: 120
+  - name: SENSEX
+    fyers_symbol: "BSE:SENSEX-INDEX"
+    strike_step: 100
+    lot_size: 20
+  - name: BANKEX
+    fyers_symbol: "BSE:BANKEX-INDEX"
+    strike_step: 100
+    lot_size: 30
+  # Example stock option (add/remove any stock you trade, e.g. RELIANCE, HDFCBANK)
+  - name: RELIANCE
+    fyers_symbol: "NSE:RELIANCE-EQ"
+    strike_step: 20
+    lot_size: 500
+
+# ---------------------------------------------------------------------------
+# REAL order settings. Paper mode stays the default (main.py --scalper-live).
+# Real orders need: a Fyers TRADING app (static IP + Order Placement
+# permission), orders.enabled: true, and:  python main.py --trade-live --yes
+# SEBI algo-trading regulations apply to automated order placement.
+# ---------------------------------------------------------------------------
+orders:
+  enabled: false
+  lots: 1
+  product_type: INTRADAY
+  max_trades_per_day: 3
+  max_premium_inr: 5000
+  premium_sl_pct: 35
+  rr_target: 1.5
+  min_ai_prob: 0.60
+  require_confirmation: true
